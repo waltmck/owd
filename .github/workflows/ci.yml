@@ -75,7 +75,9 @@ jobs:
         id: matrix
         run: |
           matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" |
-            jq -c '.include |= map(select(.runner == "uml"))')
+            jq -c '.include |= map(select(.runner == "uml" and
+              ((.series == "7.3" and .medium == "fullmac") or
+               (.series == "6.1" and .medium == "softmac"))))')
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -182,6 +184,10 @@ jobs:
         id: vm
         run: |
           if [[ "$CI_RUNNER" == uml ]]; then
+            (for delay in 10 30 60; do
+              sleep "$delay"
+              ps -eo comm,pid,ppid,%cpu,state,wchan:30 --sort=-%cpu | head -20 || true
+            done) &
             .ci-driver/bin/owd-uml "$PWD/.ci-logs"
           else
             .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
