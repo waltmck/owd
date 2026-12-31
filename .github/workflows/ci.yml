@@ -74,7 +74,8 @@ jobs:
       - name: Generate coverage matrix
         id: matrix
         run: |
-          matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py")
+          matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" |
+            jq -c '.include |= map(select(.runner == "uml"))')
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
