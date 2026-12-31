@@ -21,6 +21,8 @@ let
     mount -n -t tmpfs none /tmp
     mount -n -t tmpfs none /run
     mount -n -t tmpfs none /ci
+    mkdir /ci/queue
+    /bin/busybox mount -n -t hostfs -o "$CI_QUEUE" none /ci/queue
     /bin/busybox mount -n -t hostfs -o "$CI_OUTPUT" none /out
     test "$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource)" = time-travel-clock
     ${pkgs.lib.optionalString fullmac ''

@@ -10,12 +10,13 @@ import tempfile
 import time
 
 
-def run_guest(command, directory, cpu, index, count):
+def run_guest(command, directory, cpu, index, count, queue):
     directory.mkdir()
     # Keep the frequent ptrace handoffs on the guest's own host CPU.
     args = ['taskset', '-c', str(cpu), *command,
             'mem=4096M' if count == 1 else 'mem=2048M',
-            f'CI_OUTPUT={directory}', f'CI_UML_SHARD={index}/{count}']
+            f'CI_OUTPUT={directory}', f'CI_UML_SHARD={index}/{count}',
+            f'CI_QUEUE={queue}']
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as home, \
             (directory / 'driver.log').open('wb') as log:
@@ -32,6 +33,7 @@ def run_guest(command, directory, cpu, index, count):
 
 def combine_reports(directories, output):
     combined = dict(version=1, modules=[], not_applicable=[])
+    expected = json.loads((directories[0] / 'logs/expected.json').read_text())
     for directory in directories:
         report = json.loads((directory / 'logs/results.json').read_text())
         if report['version'] != 1:
@@ -41,6 +43,8 @@ def combine_reports(directories, output):
     names = [m['name'] for m in combined['modules']] + combined['not_applicable']
     if len(names) != len(set(names)):
         raise ValueError('Duplicate integration modules across UML guests')
+    if not expected or sorted(names) != sorted(expected):
+        raise ValueError('Missing or unexpected integration modules across UML guests')
     output.parent.mkdir()
     output.write_text(json.dumps(combined) + '\n')
     print(f'UML covered {len(names)} modules across {len(directories)} guests')
@@ -56,8 +60,9 @@ def main(output, command):
     guests = [logs / f'guest-{i}' for i in range(len(cpus))]
     print(f'Running UML on CPUs {cpus}', flush=True)
     start = time.monotonic()
-    with ThreadPoolExecutor(max_workers=len(cpus)) as pool:
-        jobs = [pool.submit(run_guest, command, path, cpu, i, len(cpus))
+    with tempfile.TemporaryDirectory() as queue, \
+            ThreadPoolExecutor(max_workers=len(cpus)) as pool:
+        jobs = [pool.submit(run_guest, command, path, cpu, i, len(cpus), queue)
                 for i, (path, cpu) in enumerate(zip(guests, cpus))]
     seconds = round(time.monotonic() - start)
     (logs / 'wall-seconds').write_text(f'{seconds}\n')
