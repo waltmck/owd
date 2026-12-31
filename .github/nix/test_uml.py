@@ -33,6 +33,20 @@ class UML(unittest.TestCase):
             self.assertCountEqual(modules, expected)
             self.assertEqual(workers, 8)
 
+    def test_module_setup_cost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, counts in [('testA', [5]), ('testB', [1, 1, 1, 1]),
+                                 ('testC', [1])]:
+                (root / name).mkdir()
+                for i, count in enumerate(counts):
+                    (root / name / f'test{i}.py').write_text(''.join(
+                        f'def test_{j}(): pass\n' for j in range(count)))
+            # Four workers running one test each cost more than one
+            # worker running five. Give the last suite to the latter.
+            self.assertEqual(plan(root, '0/2')[0], 'testB')
+            self.assertEqual(plan(root, '1/2')[0], 'testA,testC')
+
     def test_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

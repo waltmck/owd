@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the test suites and check their results in the guest."""
+from collections import Counter
 from contextlib import ExitStack, suppress
 from pathlib import Path
 import json
@@ -96,17 +97,18 @@ def integration_plan(root, shard=None):
     if not 0 <= index < count <= 4:
         raise ValueError(f'Invalid UML shard: {shard}')
 
-    # --autotests selects whole directories. Estimate their cost by test
-    # count without importing guest fixtures or using it for validation.
-    weights = {p.name: 0 for p in root.glob('test*')}
+    # --autotests selects whole directories. Count one unit per worker
+    # setup plus one per test definition, without importing fixtures.
+    modules = Counter(m.split('/')[0] for m in expected)
+    weights = {p.name: modules[p.name] for p in root.glob('test*')}
     for module in expected:
         source = (root / (module + '.py')).read_bytes()
-        weights[module.split('/')[0]] += max(1, source.count(b'def test_'))
+        weights[module.split('/')[0]] += source.count(b'def test_')
 
     # All guests must compute the same assignment, independent of readdir.
     groups = [[] for _ in range(count)]
     loads = [0] * count
-    for name in sorted(weights, key=lambda n: (-weights[n], n)):
+    for name in sorted(weights, key=lambda n: (-weights[n], -modules[n], n)):
         slot = loads.index(min(loads))
         groups[slot].append(name)
         loads[slot] += weights[name]
@@ -114,8 +116,8 @@ def integration_plan(root, shard=None):
     if not suites:
         raise ValueError(f'Empty UML shard: {shard}')
     workers, extra = divmod(JOBS, count)
-    modules = [m for m in expected if m.split('/')[0] in suites]
-    return ','.join(suites), f'-j{workers + (index < extra)}', modules
+    assigned = [m for m in expected if m.split('/')[0] in suites]
+    return ','.join(suites), f'-j{workers + (index < extra)}', assigned
 
 
 def allowed_skip(test, kernel):
