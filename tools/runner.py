@@ -377,6 +377,10 @@ class RunnerAbstract:
 			copytree(misc + '/' + name, '/tmp/' + name)
 		copy(misc + '/phonesim/phonesim.conf', '/tmp')
 
+	def claim_test(self, name):
+		# Runners sharing work can decline a module owned by a peer.
+		return True
+
 	def prepare_test(self, test):
 		# Keep PIDs unique across suites. Wireless netlink socket owners
 		# are identified by port ID even across network namespaces.

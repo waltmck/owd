@@ -1095,10 +1095,18 @@ def run_workers(ctx, tasks):
 		while pending or active:
 			while pending and len(active) < jobs:
 				task = pending.popleft()
+				if not runner.claim_test(task[1]):
+					del ctx.results[task[1]]
+					continue
+
 				worker = Worker(ctx, *task)
 				replay.callback(worker.read_result)
 				stack.callback(worker.close)
 				active.append(worker)
+
+			# Other guests may have claimed all remaining modules.
+			if not active:
+				break
 
 			sources = [fd for w in active for fd in
 					(w.progress, w.process.sentinel) if fd is not None]
@@ -1199,6 +1207,9 @@ def run_auto_tests(ctx, args):
 
 	run_workers(ctx, tasks)
 	for _, name, methods in tasks:
+		if name not in ctx.results:
+			continue
+
 		result = ctx.results[name]
 		for selector, pattern in (methods or {}).items():
 			if any(fnmatchcase(t, pattern) for t in result.tests):
