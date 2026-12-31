@@ -78,7 +78,7 @@ jobs:
           # Limit pushes to the experiment branch to the UML matrix.
           if [[ "$GITHUB_REF" == refs/heads/test-uml-integration ]]; then
             matrix=$(jq -c '.include |= map(select(.runner == "uml" and
-              .series != "6.1" and .medium == "fullmac"))' <<< "$matrix")
+              (.series == "6.12" or .series == "6.18")))' <<< "$matrix")
           fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
@@ -186,7 +186,7 @@ jobs:
         id: vm
         run: |
           if [[ "$CI_RUNNER" == uml ]]; then
-            python3 "$CI_PROJECT/.github/scripts/uml-diagnose.py"
+            .ci-driver/bin/owd-uml "$PWD/.ci-logs"
           else
             .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
               --junit-xml "$PWD/.ci-logs/junit.xml"

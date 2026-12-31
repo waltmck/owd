@@ -24,6 +24,13 @@ pkgs.gcc15Stdenv.mkDerivation {
     # Use the same tick frequency as the NixOS test kernels. UML
     # hardcodes 100 Hz, rounding short wireless delays to 10 ms.
     sed -i '/^config HZ$/,/^$/s/default 100$/default 250/' arch/um/Kconfig
+    # The CPU jitter entropy driver needs real timing variation.
+    # Use the host cycle counter as native x86 does, keeping guest
+    # timers on the time-travel clock.
+    substituteInPlace arch/um/include/asm/timex.h \
+      --replace-fail '#include <asm-generic/timex.h>' \
+        '#include <asm-generic/timex.h>
+    #define random_get_entropy() ((unsigned long)__builtin_ia32_rdtsc())'
   '';
   configurePhase = ''
     export ARCH=um SUBARCH=x86_64
