@@ -9,6 +9,7 @@ import dbus
 
 from contextlib import contextmanager, ExitStack
 from datetime import datetime
+from io import StringIO
 from gi.repository import GLib
 from pathlib import Path
 from re import fullmatch
@@ -81,7 +82,7 @@ class Process(subprocess.Popen):
 		self.io_watch = None
 		self.cleanup = cleanup
 		self.verbose = False
-		self.out = ''
+		self._output = StringIO()
 		self.hup = False
 		self.killed = False
 		self.namespace = namespace
@@ -164,14 +165,21 @@ class Process(subprocess.Popen):
 
 		return False
 
+	@property
+	def out(self):
+		return self._output.getvalue()
+
 	@staticmethod
 	def _write_io(instance, data, stdout=True):
+		# The lines in one read arrived together. Reading the clock
+		# for each one is particularly expensive under UML.
+		log_data = data
+		if instance.write_fds and '\n' in data:
+			stamp = datetime.now().isoformat(' ', timespec='microseconds')
+			log_data = data.replace('\n', '\n' + stamp + ': ')
+
 		for f in instance.write_fds:
-			for c in data:
-				f.write(c)
-				if c == '\n':
-					stamp = datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S.%f")
-					f.write(stamp + ': ')
+			f.write(log_data)
 
 			# Write out a separator so multiple process calls per
 			# test are easier to read.
@@ -203,7 +211,7 @@ class Process(subprocess.Popen):
 		data = source.read()
 		if data:
 			data = data.decode('utf-8', errors='replace')
-			self.out += data
+			self._output.write(data)
 			self._write_io(self, data)
 
 		if not self.hup:
