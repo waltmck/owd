@@ -7,7 +7,7 @@ let
     trap '/bin/busybox poweroff -f' EXIT
     /bin/busybox mount -n -r -t hostfs -o /nix/store none /nix/store
     export PATH=${pkgs.coreutils}/bin:${pkgs.util-linux}/bin
-    export HOME=/tmp TMPDIR=/tmp
+    export HOME=/tmp TMPDIR=/tmp TZ=UTC0
     mount -n -t proc none /proc
     mount -n -t sysfs none /sys
     mount -n -t cgroup2 none /sys/fs/cgroup
@@ -58,9 +58,13 @@ pkgs.writeShellScriptBin "owd-uml" ''
   HOME=$(mktemp -d)
   export HOME TMPDIR="$HOME"
   trap 'rm -rf "$HOME"' EXIT
+  # UML runs a single virtual CPU. Keep the frequent ptrace handoffs
+  # between it and its userspace processes on one host CPU.
+  cpu=$(${pkgs.gawk}/bin/awk '/^Cpus_allowed_list:/ {print int($2)}' /proc/self/status)
   # Both the deadline and the measurement use host wall time.
   SECONDS=0
-  timeout -k 10 120 ${umlKernel}/linux \
+  timeout -k 30 ${toString (suiteTimeout + 1800)} \
+    ${pkgs.util-linux}/bin/taskset -c "$cpu" ${umlKernel}/linux \
     mem=4096M rootfstype=hostfs rootflags=${root} ro init=/init \
     con=null con0=null,fd:1 ssl=null panic=1 printk.time=1 \
     time-travel=inf-cpu mac80211_hwsim.radios=0 rcupdate.rcu_expedited=1 \

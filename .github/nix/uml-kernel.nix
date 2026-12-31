@@ -15,11 +15,24 @@ pkgs.gcc15Stdenv.mkDerivation {
     # need the system headers before the kernel's private headers.
     substituteInPlace arch/um/Makefile --replace-fail '-D_FILE_OFFSET_BITS=64' \
       '-D_FILE_OFFSET_BITS=64 -isystem ${pkgs.glibc.dev}/include'
+    ${pkgs.lib.optionalString (pkgs.lib.versionOlder kernel.version "6.13") ''
+      # Before 3f17fed21491 UML reserved only 2696 bytes for the
+      # host XSAVE state. Some runners need over 11 KiB (AMX).
+      substituteInPlace arch/x86/um/user-offsets.c \
+        --replace-fail 'HOST_FP_SIZE, 2696' 'HOST_FP_SIZE, 16384'
+    ''}
+    # Use the same tick frequency as the NixOS test kernels. UML
+    # hardcodes 100 Hz, rounding short wireless delays to 10 ms.
+    sed -i '/^config HZ$/,/^$/s/default 100$/default 250/' arch/um/Kconfig
   '';
   configurePhase = ''
     export ARCH=um SUBARCH=x86_64
     make x86_64_defconfig
     sh ${configScript}
+    ${pkgs.lib.optionalString (pkgs.lib.versionOlder kernel.version "6.13") ''
+      # The saved register sets also live on the UML kernel stack.
+      scripts/config --set-val KERNEL_STACK_ORDER 4
+    ''}
     # vwifi links against the virtio core even with local radios.
     scripts/config --disable SMP --disable GCC_PLUGINS \
       --disable LD_SCRIPT_DYN_RPATH --disable DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT \
