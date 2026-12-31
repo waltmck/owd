@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Kernel coverage on the baseline; complementary toolchains on latest."""
 import json
+import sys
 from pathlib import Path
 
 
@@ -38,5 +39,18 @@ def matrix():
     return {'include': rows}
 
 
+def latency_matrix():
+    rows = []
+    for repeat in (1, 2):
+        for medium in ('softmac', 'fullmac'):
+            for mode in ('free2', 'free4', 'pin4', 'pin3-io', 'workers4'):
+                rows.append(dict(id=f'latency-{medium}-{mode}-{repeat}',
+                                 arch='x86_64', cc='gcc', libc='glibc',
+                                 sanitizers=False, series='6.12',
+                                 suite='integration', medium=medium, mode=mode))
+    return {'include': rows}
+
+
 if __name__ == '__main__':
-    print(json.dumps(matrix(), separators=(',', ':')))
+    rows = latency_matrix() if sys.argv[1:] == ['--latency'] else matrix()
+    print(json.dumps(rows, separators=(',', ':')))

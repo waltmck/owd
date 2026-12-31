@@ -8,6 +8,7 @@ nix_args=(
 	--argstr libc "$CI_LIBC" --arg sanitizers "$CI_SANITIZERS"
 	--argstr series "$CI_SERIES" --argstr suite "$CI_SUITE"
 	--argstr medium "$CI_MEDIUM"
+	--argstr scheduling "${CI_SCHEDULING:-}"
 )
 
 # Require cached kernels and toolchains before building the driver.

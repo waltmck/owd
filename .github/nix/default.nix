@@ -1,6 +1,6 @@
 { owdSrc, ellSrc, system ? builtins.currentSystem, cc ? "gcc",
   libc ? "glibc", sanitizers ? false, series ? "7.3", suite ? "unit",
-  medium ? "softmac" }:
+  medium ? "softmac", scheduling ? "" }:
 let
   nixpkgs = builtins.fetchTarball
     (builtins.fromJSON (builtins.readFile ./nixpkgs.json));
@@ -11,6 +11,9 @@ let
   };
   kernels = import ./kernels.nix { inherit pkgs series; };
   integration = suite == "integration";
+  measure = scheduling != "";
+  cores = if !measure || scheduling == "free2" then 2
+    else if scheduling == "pin3-io" then 3 else 4;
   fullmac = medium == "fullmac";
   # The 6.6.97 backport of 32d0b58079ed broke channel switching.
   # Recheck this workaround when moving off the affected kernel pin.
@@ -65,6 +68,10 @@ let
     export CI_INTEGRATION_RUNNER=${./integration.py}
     export CI_SUITE_TIMEOUT=${toString suiteTimeout}
     export CI_MEDIUM=${medium}
+    ${lib.optionalString measure ''
+      export CI_SCHEDULING=${lib.escapeShellArg scheduling}
+      export CI_PROBES=${./probes.py}
+    ''}
     ${lib.optionalString sanitizers ''
       export ASAN_SYMBOLIZER_PATH=${pkgs.llvmPackages_18.llvm}/bin/llvm-symbolizer
       export UBSAN_OPTIONS=external_symbolizer_path=$ASAN_SYMBOLIZER_PATH
@@ -105,7 +112,7 @@ let
       networking.firewall.enable = false;
       virtualisation = {
         memorySize = 4096;
-        cores = 2;
+        inherit cores;
         diskSize = 8192;
         writableStore = false;
         # The driver uses a serial channel. Tests own all network devices.
@@ -131,8 +138,16 @@ let
       machine.start()
       machine.wait_for_unit("multi-user.target")
       status = 1
+      import contextlib
+      import runpy
+      monitor = contextlib.nullcontext()
+      ${lib.optionalString measure ''
+        monitor = runpy.run_path("${./vcpu.py}")["monitor"](
+            machine, "${scheduling}", ${toString cores})
+      ''}
       try:
-          status, output = machine.execute("${execute}", timeout=${toString (suiteTimeout + 300)})
+          with monitor:
+              status, output = machine.execute("${execute}", timeout=${toString (suiteTimeout + 300)})
           print(output)
       finally:
           machine.execute("mkdir -p /ci/logs")
@@ -146,6 +161,9 @@ assert builtins.elem cc [ "gcc" "clang" ];
 assert builtins.elem libc [ "glibc" "musl" ];
 assert builtins.elem suite [ "unit" "integration" ];
 assert builtins.elem medium [ "softmac" "fullmac" ];
+assert !measure || (integration && builtins.elem scheduling [
+  "free2" "free4" "pin4" "pin3-io" "workers4"
+]);
 assert !fullmac || integration;
 assert !sanitizers || (cc == "clang" && libc == "glibc");
 {

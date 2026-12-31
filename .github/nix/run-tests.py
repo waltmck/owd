@@ -151,13 +151,47 @@ def check_integration(logs, expected, kernel=None):
             r'uncaught exception|Traceback \(most recent call last\)', console):
         errors.append('Uncaught integration exception')
     for path in logs.rglob('*'):
-        if not path.is_file() or path.name == 'results.json':
+        if (not path.is_file() or path == logs / 'wait.trace' or
+                path.name == 'results.json'):
             continue
         text = path.read_text(errors='replace')
         if SANITIZER.search(text):
             errors.append(f'Sanitizer diagnostic: {path}')
         if IWD_CRASH.search(text):
             errors.append(f'IWD crash: {path}')
+    return errors
+
+
+def integration(tree, logs, deadline, probes=False):
+    python = os.environ['CI_PYTHON']
+    errors = []
+    (logs / 'processes').mkdir(parents=True)
+    command = [python, '-u', os.environ['CI_INTEGRATION_RUNNER'],
+               '--testhome', str(tree), JOBS, '--timeout', '600',
+               '--log', str(logs / 'processes'),
+               '--result-format', 'json',
+               '--result', str(logs / 'results.json')]
+    if probes:
+        suite = 'testOWE-transition'
+        modules = [f'burst{i}_test' for i in range(8)]
+        for name in modules:
+            shutil.copyfile(os.environ['CI_PROBES'],
+                            tree / 'autotests' / suite / (name + '.py'))
+        expected = [suite + '/' + name for name in modules]
+        command += ['--autotests', suite, '--sub-tests',
+                    ','.join(name + '.test_probes' for name in modules)]
+    else:
+        expected = integration_modules(tree / 'autotests')
+        command += ['--autotests', 'test*']
+    if not expected:
+        errors.append('No integration modules selected')
+    # ELL runs this file against OWD too, on the default medium.
+    if os.environ.get('CI_MEDIUM'):
+        command += ['--medium', os.environ['CI_MEDIUM']]
+    if run(command, logs / 'console.log', cwd=tree, deadline=deadline,
+           terminal=True):
+        errors.append('Integration runner failed')
+    errors.extend(check_integration(logs, expected))
     return errors
 
 
@@ -209,24 +243,9 @@ def main():
                     shutil.copy2(path, dest)
     else:
         tree = root / 'owd'
-        python = os.environ['CI_PYTHON']
-        expected = integration_modules(tree / 'autotests')
-        if not expected:
-            errors.append('No integration modules selected')
-        (logs / 'processes').mkdir()
-        command = [python, '-u', os.environ['CI_INTEGRATION_RUNNER'],
-                   '--testhome', str(tree), '--autotests', 'test*',
-                   JOBS, '--timeout', '600',
-                   '--log', str(logs / 'processes'),
-                   '--result-format', 'json',
-                   '--result', str(logs / 'results.json')]
-        # ELL runs this file against OWD too, on the default medium.
-        if os.environ.get('CI_MEDIUM'):
-            command += ['--medium', os.environ['CI_MEDIUM']]
-        if run(command, logs / 'console.log', cwd=tree, deadline=deadline,
-               terminal=True):
-            errors.append('Integration runner failed')
-        errors.extend(check_integration(logs, expected))
+        errors.extend(integration(tree, logs, deadline))
+        if os.environ.get('CI_SCHEDULING'):
+            errors.extend(integration(tree, logs / 'probes', deadline, True))
     for error in errors:
         print(error, file=sys.stderr)
     return bool(errors)

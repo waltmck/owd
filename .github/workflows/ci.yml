@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: open-wireless-daemon/ell
-          ref: ${{ inputs.ell_ref || 'master' }}
+          ref: ${{ inputs.ell_ref || (github.ref == 'refs/heads/test-scheduling-latency' && '712be054148988db065b85fcd030490b8d5bd8b8') || 'master' }}
           path: ell
           persist-credentials: false
       # Full reruns can delete artifacts. The first attempt's step names
@@ -74,7 +74,11 @@ jobs:
       - name: Generate coverage matrix
         id: matrix
         run: |
-          matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py")
+          args=()
+          if [[ "$GITHUB_REF" == refs/heads/test-scheduling-latency ]]; then
+            args+=(--latency)
+          fi
+          matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" "${args[@]}")
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -97,6 +101,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          # The fork's default branch predates the upstream testing base.
+          if [[ "$GITHUB_REF" == refs/heads/test-scheduling-latency && "$BASE_SHA" =~ ^0+$ ]]; then
+            export BASE_SHA=78d0475ddecae776c8458d7d14ed15445f41f6e6
+          fi
           nix-shell .github/nix/lint.nix --run '
             set -e
             bash .github/scripts/lint.sh
@@ -127,6 +135,7 @@ jobs:
       CI_SERIES: ${{ matrix.series }}
       CI_SUITE: ${{ matrix.suite }}
       CI_MEDIUM: ${{ matrix.medium }}
+      CI_SCHEDULING: ${{ matrix.mode }}
     steps:
       - name: Check out OWD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,9 +188,17 @@ jobs:
       - name: Run test suites in the VM
         id: vm
         run: |
+          if [[ -n "$CI_SCHEDULING" ]]; then
+            lscpu | tee .ci-logs/lscpu.txt
+          fi
           .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
             --junit-xml "$PWD/.ci-logs/junit.xml" 2>&1 |
             tee .ci-logs/driver.log
+      - name: Measure scheduling and scan latency
+        if: always() && matrix.mode && steps.vm.outcome != 'skipped'
+        run: |
+          python3 "$CI_PROJECT/.github/scripts/latency.py" .ci-logs |
+            tee -a .ci-logs/latency.md "$GITHUB_STEP_SUMMARY"
       - name: Summarize kernel warnings
         if: always() && steps.vm.outcome != 'skipped'
         continue-on-error: true
