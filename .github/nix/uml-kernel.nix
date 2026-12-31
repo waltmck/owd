@@ -20,9 +20,10 @@ pkgs.gcc15Stdenv.mkDerivation {
     export ARCH=um SUBARCH=x86_64
     make x86_64_defconfig
     sh ${configScript}
+    # vwifi links against the virtio core even with local radios.
     scripts/config --disable SMP --disable GCC_PLUGINS \
       --disable LD_SCRIPT_DYN_RPATH --disable DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT \
-      --enable DEBUG_INFO_NONE \
+      --enable DEBUG_INFO_NONE --enable VIRTIO_UML \
       --enable MODULES --enable DEBUG_FS --enable BRIDGE --enable CRYPTO_SHA3 \
       --set-str EXTRA_FIRMWARE_DIR ${pkgs.wireless-regdb}/lib/firmware
     make olddefconfig

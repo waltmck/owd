@@ -75,8 +75,7 @@ jobs:
         id: matrix
         run: |
           matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" |
-            jq -c '.include |= map(select(.runner == "uml" and
-              (.series == "6.1" or .series == "6.6")))')
+            jq -c '.include |= map(select(.runner == "uml"))')
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
