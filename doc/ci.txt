@@ -17,9 +17,10 @@ On pushes and pull requests, the lint job runs gitlint and checkpatch
 on each new commit, including merges.  It also checks the full diff
 and the CI scripts.
 
-Each test job boots a NixOS VM under QEMU.  Unit tests run "make check"
-in both trees, passing --all to each test program.  Integration tests
-run OWD's autotests/test* suites using tools/run-tests and mac80211_hwsim.
+The QEMU jobs boot a NixOS VM.  Unit tests run "make check" in both
+trees, passing --all to each test program.  Integration tests run OWD's
+autotests/test* suites using tools/run-tests.  SoftMAC uses
+mac80211_hwsim and FullMAC uses vwifi.
 Each module gets its own network namespace and virtual Ethernet pair.
 Up to eight unit test programs or integration modules run in parallel.
 
@@ -31,6 +32,13 @@ Up to eight unit test programs or integration modules run in parallel.
 	aarch64		GCC, glibc			Unit	Latest
 
 "Latest" is the newest kernel listed in .github/nix/kernels.json.
+
+User-Mode Linux (UML) runs both integration suites on each listed kernel
+with x86_64, GCC and glibc.  The kernel is built from the same source
+as the corresponding QEMU kernel.  With time-travel=inf-cpu, guest time
+advances to the next timer when the guest is idle.  This keeps a busy
+host from consuming guest timeouts.  QEMU also exercises orderings that
+depend on concurrent execution on multiple CPUs.
 
 
 Test results
@@ -46,18 +54,22 @@ revisions.txt and the test configuration in profile.txt.  See build.log
 for build failures and driver.log for VM output.  Guest logs are in
 test-logs/logs/.
 
-	journal.log	Guest journal, including kernel warnings
+	journal.log	QEMU guest journal, including kernel warnings
 	ell/ and owd/	Unit test logs
 	results.json	Integration test outcomes, skip reasons and fixture errors
 	console.log	Integration test output
 	processes/	Process logs by module and a shared dmesg log
 
+For UML, test-logs/wall-seconds records elapsed time on the host from
+kernel launch through shutdown, including log collection.  It excludes
+the Nix build.  See driver.log for the UML kernel output.
+
 
 Running the tests locally
 =========================
 
-The tests require a Linux host with Nix and access to KVM.  Run these
-commands from the directory containing the owd and ell checkouts.
+The tests require a Linux host with Nix.  QEMU also needs access to KVM.
+Run these commands from the directory containing the owd and ell checkouts.
 
 	$ nix build --file owd/.github/nix driver \
 		--argstr owdSrc "$PWD/owd" --argstr ellSrc "$PWD/ell" \
@@ -72,6 +84,7 @@ use ell/.github/nix in place of owd/.github/nix.
 The nix build command accepts the following options.
 
 	Integration tests	--argstr suite integration
+	FullMAC			--argstr medium fullmac
 	Linux 6.1		--argstr series 6.1
 	Clang			--argstr cc clang
 	musl			--argstr libc musl
@@ -79,3 +92,14 @@ The nix build command accepts the following options.
 
 To build either project without running tests, replace driver with owd
 or ell.
+
+To run the UML integration tests on x86_64, use a fresh log directory
+for each run.  For example, to test FullMAC on Linux 6.12, run
+
+	$ nix build --file owd/.github/nix driver \
+		--argstr owdSrc "$PWD/owd" --argstr ellSrc "$PWD/ell" \
+		--argstr runner uml --argstr suite integration \
+		--argstr medium fullmac --argstr series 6.12 --out-link ci-driver
+	$ ./ci-driver/bin/owd-uml "$PWD/uml-logs"
+
+Omit --argstr medium fullmac for SoftMAC.
