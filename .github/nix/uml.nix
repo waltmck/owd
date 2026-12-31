@@ -51,25 +51,10 @@ let
 in
 pkgs.writeShellScriptBin "owd-uml" ''
   set -euo pipefail
-  export PATH=${pkgs.coreutils}/bin
-  mkdir -p "$1"
-  logs=$(realpath "$1")/test-logs
-  mkdir "$logs"
-  HOME=$(mktemp -d)
-  export HOME TMPDIR="$HOME"
-  trap 'rm -rf "$HOME"' EXIT
-  # UML runs a single virtual CPU. Keep the frequent ptrace handoffs
-  # between it and its userspace processes on one host CPU.
-  cpu=$(${pkgs.gawk}/bin/awk '/^Cpus_allowed_list:/ {print int($2)}' /proc/self/status)
-  # Both the deadline and the measurement use host wall time.
-  SECONDS=0
-  timeout -k 30 ${toString (suiteTimeout + 1800)} \
-    ${pkgs.util-linux}/bin/taskset -c "$cpu" ${umlKernel}/linux \
-    mem=4096M rootfstype=hostfs rootflags=${root} ro init=/init \
+  export PATH=${pkgs.coreutils}/bin:${pkgs.util-linux}/bin
+  exec ${pkgs.python3}/bin/python3 ${./uml.py} "$1" \
+    timeout -k 30 ${toString (suiteTimeout + 1800)} ${umlKernel}/linux \
+    rootfstype=hostfs rootflags=${root} ro init=/init \
     con=null con0=null,fd:1 ssl=null panic=1 printk.time=1 earlyprintk \
-    time-travel=inf-cpu mac80211_hwsim.radios=0 rcupdate.rcu_expedited=1 \
-    "CI_OUTPUT=$logs"
-  echo "$SECONDS" > "$logs/wall-seconds"
-  echo "UML elapsed time $(cat "$logs/wall-seconds") s"
-  test "$(cat "$logs/status")" = 0
+    time-travel=inf-cpu mac80211_hwsim.radios=0 rcupdate.rcu_expedited=1
 ''

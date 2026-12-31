@@ -12,7 +12,7 @@ import sys
 import time
 
 
-JOBS = '-j8'
+JOBS = 8
 SANITIZER = re.compile(
     r'(AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|'
     r'runtime error:|Sanitizer:DEADLYSIGNAL)')
@@ -85,6 +85,37 @@ def integration_modules(root):
     return [f'{path.parent.name}/{path.stem}'
             for path in root.glob('test*/*.py')
             if path.name.startswith('test') or path.name.endswith('test.py')]
+
+
+def integration_plan(root, shard=None):
+    expected = integration_modules(root)
+    if shard is None:
+        return 'test*', f'-j{JOBS}', expected
+
+    index, count = map(int, shard.split('/'))
+    if not 0 <= index < count <= 4:
+        raise ValueError(f'Invalid UML shard: {shard}')
+
+    # --autotests selects whole directories. Estimate their cost by test
+    # count without importing guest fixtures or using it for validation.
+    weights = {p.name: 0 for p in root.glob('test*')}
+    for module in expected:
+        source = (root / (module + '.py')).read_bytes()
+        weights[module.split('/')[0]] += max(1, source.count(b'def test_'))
+
+    # All guests must compute the same assignment, independent of readdir.
+    groups = [[] for _ in range(count)]
+    loads = [0] * count
+    for name in sorted(weights, key=lambda n: (-weights[n], n)):
+        slot = loads.index(min(loads))
+        groups[slot].append(name)
+        loads[slot] += weights[name]
+    suites = groups[index]
+    if not suites:
+        raise ValueError(f'Empty UML shard: {shard}')
+    workers, extra = divmod(JOBS, count)
+    modules = [m for m in expected if m.split('/')[0] in suites]
+    return ','.join(suites), f'-j{workers + (index < extra)}', modules
 
 
 def allowed_skip(test, kernel):
@@ -195,7 +226,7 @@ def main():
         wrapper.chmod(0o755)
         for project in ['ell', 'owd']:
             tree = root / project
-            if run(['make', '-k', JOBS, 'check',
+            if run(['make', '-k', f'-j{JOBS}', 'check',
                     f'LOG_COMPILER=unshare --mount {wrapper}'],
                    logs / f'{project}-check.log', cwd=tree, deadline=deadline):
                 errors.append(f'{project}: make check failed')
@@ -210,13 +241,14 @@ def main():
     else:
         tree = root / 'owd'
         python = os.environ['CI_PYTHON']
-        expected = integration_modules(tree / 'autotests')
+        suites, jobs, expected = integration_plan(
+            tree / 'autotests', os.environ.get('CI_UML_SHARD'))
         if not expected:
             errors.append('No integration modules selected')
         (logs / 'processes').mkdir()
         command = [python, '-u', os.environ['CI_INTEGRATION_RUNNER'],
-                   '--testhome', str(tree), '--autotests', 'test*',
-                   JOBS, '--timeout', '600',
+                   '--testhome', str(tree), '--autotests', suites,
+                   jobs, '--timeout', '600',
                    '--log', str(logs / 'processes'),
                    '--result-format', 'json',
                    '--result', str(logs / 'results.json')]
