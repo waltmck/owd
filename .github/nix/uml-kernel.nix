@@ -9,6 +9,8 @@ pkgs.gcc15Stdenv.mkDerivation {
   dontStrip = true;
   postPatch = ''
     patchShebangs scripts arch/um
+    # Older UML Makefiles assume Bash is installed in /bin.
+    substituteInPlace arch/um/Makefile --replace-quiet 'SHELL := /bin/bash' 'SHELL := bash'
     # The Nix compiler wrapper adds libc with -idirafter. UML host tools
     # need the system headers before the kernel's private headers.
     substituteInPlace arch/um/Makefile --replace-fail '-D_FILE_OFFSET_BITS=64' \
