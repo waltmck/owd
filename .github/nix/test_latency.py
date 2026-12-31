@@ -1,12 +1,15 @@
 """Regression checks for the scheduling experiment and packet matching."""
+import gzip
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 matrix = runpy.run_path(str(SCRIPTS / 'ci-matrix.py'))['latency_matrix']
-directed = runpy.run_path(str(SCRIPTS / 'latency.py'))['directed']
+latency = runpy.run_path(str(SCRIPTS / 'latency.py'))
+directed = latency['directed']
 
 
 def packet(head, when, *body):
@@ -30,6 +33,15 @@ def frame(dev, when, reply=False):
 
 
 class Latency(unittest.TestCase):
+    def test_compressed_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / 'iwmon'
+            lines = trigger('1.0') + results('1.102')
+            with gzip.open(str(log) + '.gz', 'wt') as out:
+                out.writelines(lines)
+            with latency['open_log'](log) as src:
+                self.assertEqual(directed(src), directed(lines))
+
     def test_profiles(self):
         rows = matrix()['include']
         self.assertEqual(len({r['id'] for r in rows}), 20)

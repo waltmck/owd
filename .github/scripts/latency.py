@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
+import gzip
 import json
 import math
 import os
@@ -99,22 +100,29 @@ def directed(lines):
     return scans
 
 
+def open_log(path):
+    if not path.is_file():
+        return gzip.open(str(path) + '.gz', 'rt', errors='replace')
+    return path.open(errors='replace')
+
+
 def probes(root, medium):
     counts = Counter()
     metrics = defaultdict(list)
     worst = []
     late = []
     base = root / 'test-logs/logs'
-    paths = sorted((base / 'probes/processes').glob('*/burst*_test/iwmon'))
-    real = base / 'processes/testOWE-transition/connection_test/iwmon'
-    if real.is_file():
-        paths.append(real)
+    paths = sorted((base / 'probes/processes').glob('*/burst*_test'))
+    real = base / 'processes/testOWE-transition/connection_test'
+    paths.append(real)
     with (root / 'scans.jsonl').open('w') as dest:
-        for path in paths:
-            worker = path.parent.name
-            with path.open(errors='replace') as lines:
+        for folder in paths:
+            worker = folder.name
+            if not ((folder / 'iwmon').is_file() or (folder / 'iwmon.gz').is_file()):
+                continue
+            with open_log(folder / 'iwmon') as lines:
                 scans = directed(lines)
-            measured = path.with_name('scans.jsonl')
+            measured = folder / 'scans.jsonl'
             samples = []
             if measured.is_file():
                 samples = [json.loads(line) for line in measured.read_text().splitlines()
@@ -145,7 +153,7 @@ def probes(root, medium):
                     else:
                         counts['clock mismatches'] += 1
                 print(json.dumps(scan), file=dest)
-                if path == real:
+                if folder == real:
                     for dev, rx, tx in scan['replies']:
                         metrics['Suite OWE AP response'].append(tx - rx)
                         if end and tx >= end:
@@ -226,7 +234,7 @@ def phase(name, logs, intervals):
           f'{len(guest["cpus"])} vCPUs, {lost} trace events lost.')
     metrics = defaultdict(list)
     worst = {}
-    with (logs / 'wait.trace').open() as src:
+    with open_log(logs / 'wait.trace') as src:
         for line in src:
             m = WAIT.search(line)
             if not m:

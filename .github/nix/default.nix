@@ -60,6 +60,15 @@ let
   };
   scope = lib.optionalString integration
     "${pkgs.systemd}/bin/systemd-run --scope --quiet -p Delegate=yes";
+  compress = pkgs.writeShellScript "pack-latency-logs" ''
+    set -eu
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.findutils pkgs.gzip ]}
+    df -h /ci/logs /tmp/shared
+    du -sh /ci/logs
+    find /ci/logs -type f \( -name wait.trace -o -path '*/processes/*' \) \
+      ! -name '*.json*' -size +64k -exec gzip -1 -- {} +
+    du -sh /ci/logs
+  '';
   execute = pkgs.writeShellScript "owd-ci-test" ''
     set -euo pipefail
     export PATH=${runtime}/bin:${runtime}/sbin
@@ -152,6 +161,7 @@ let
       finally:
           machine.execute("mkdir -p /ci/logs")
           machine.execute("journalctl -b > /ci/logs/journal.log")
+          ${lib.optionalString measure ''print(machine.succeed("${compress}"))''}
           machine.copy_from_machine("/ci/logs", "test-logs")
       assert status == 0, "Tests failed; see test-logs"
     '';

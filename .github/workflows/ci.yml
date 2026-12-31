@@ -79,6 +79,11 @@ jobs:
             args+=(--latency)
           fi
           matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" "${args[@]}")
+          # Repeat only the missing SoftMAC measurements on this push.
+          if [[ "$GITHUB_REF" == refs/heads/test-scheduling-latency &&
+                "${{ github.event.before }}" == 12cae4e0382476f518cc618f24c0cfc838b68a97 ]]; then
+            matrix=$(jq -c '.include |= map(select(.medium == "softmac"))' <<< "$matrix")
+          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
