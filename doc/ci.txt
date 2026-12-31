@@ -41,10 +41,11 @@ host from consuming guest timeouts.  QEMU also exercises orderings that
 depend on concurrent execution on multiple CPUs.
 
 Each UML job runs up to four guests on separate host CPUs.  The eight
-workers are divided among the guests.  Each autotest directory runs in
-one guest.  The scheduler assigns larger suites first, estimating work
-from the number of modules and test definitions in each directory.
-Each guest has its own time-travel clock.
+workers are divided among the guests.  Whenever a worker is free, its
+guest claims the next available module by creating a directory on a
+shared hostfs mount.  This keeps a module's tests and fixtures together.
+Each guest has its own time-travel clock.  The assignment of modules
+to guests can vary from run to run.
 
 
 Test results
@@ -66,7 +67,9 @@ test-logs/logs/ for QEMU and test-logs/guest-<number>/logs/ for UML.
 	console.log	Integration test output
 	processes/	Process logs by module and a shared dmesg log
 
-For UML, test-logs/logs/results.json combines all guest reports.
+For UML, claimed.json lists the modules claimed by each guest.
+The host checks test-logs/logs/results.json, the combined report,
+against the full list of modules in expected.json.
 test-logs/wall-seconds records elapsed time on the host from launching
 the guests until all have shut down, including guest log collection.
 It excludes the Nix build.  Each guest also has its own driver.log.
