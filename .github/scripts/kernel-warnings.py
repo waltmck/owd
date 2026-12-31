@@ -12,7 +12,7 @@ def summarize(logs):
         return
 
     # Serial output includes the kernel's monotonic timestamp.
-    prefix = r' kernel: ' if path == journal else r'machine # \[\s*[\d.]+\] '
+    prefix = r' kernel: ' if path == journal else r'^(?:machine # )?\[\s*[\d.]+\] '
     warning = re.compile(prefix + r'((?:WARNING:|BUG:|Oops:|KASAN:|UBSAN:|'
                          r'Kernel panic\b|general protection fault\b).*)')
     counts = Counter()

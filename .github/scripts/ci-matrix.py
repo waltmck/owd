@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 
 
-def profile_id(*, suite, arch, cc, libc, sanitizers, series, medium):
+def profile_id(*, suite, arch, cc, libc, sanitizers, series, medium, runner):
     suffix = '-asan-ubsan' if sanitizers else ''
     # Only the integration tests use radios
     if suite == 'integration':
         suite += '-' + medium
+    if runner == 'uml':
+        suite += '-uml'
     return f'{suite}-{arch}-{cc}-{libc}{suffix}-linux-{series}'
 
 
@@ -24,13 +26,15 @@ def matrix():
     for profile in profiles:
         kernels = pins if profile == baseline else [latest]
         for series in kernels:
-            suites = [('unit', 'softmac')]
+            suites = [('unit', 'softmac', 'qemu')]
             if profile['arch'] == 'x86_64':
-                suites += [('integration', 'softmac'),
-                           ('integration', 'fullmac')]
-            for suite, medium in suites:
+                for medium in ['softmac', 'fullmac']:
+                    suites.append(('integration', medium, 'qemu'))
+                    if profile == baseline:
+                        suites.append(('integration', medium, 'uml'))
+            for suite, medium, runner in suites:
                 row = dict(profile, series=series, suite=suite,
-                           medium=medium)
+                           medium=medium, runner=runner)
                 row['id'] = profile_id(**row)
                 rows.append(row)
     if len({row['id'] for row in rows}) != len(rows):

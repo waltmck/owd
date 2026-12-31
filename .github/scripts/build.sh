@@ -7,7 +7,7 @@ nix_args=(
 	--argstr system "$CI_ARCH-linux" --argstr cc "$CI_CC"
 	--argstr libc "$CI_LIBC" --arg sanitizers "$CI_SANITIZERS"
 	--argstr series "$CI_SERIES" --argstr suite "$CI_SUITE"
-	--argstr medium "$CI_MEDIUM"
+	--argstr medium "$CI_MEDIUM" --argstr runner "$CI_RUNNER"
 )
 
 # Require cached kernels and toolchains before building the driver.

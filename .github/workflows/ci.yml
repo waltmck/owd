@@ -127,6 +127,7 @@ jobs:
       CI_SERIES: ${{ matrix.series }}
       CI_SUITE: ${{ matrix.suite }}
       CI_MEDIUM: ${{ matrix.medium }}
+      CI_RUNNER: ${{ matrix.runner }}
     steps:
       - name: Check out OWD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,9 +180,12 @@ jobs:
       - name: Run test suites in the VM
         id: vm
         run: |
-          .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
-            --junit-xml "$PWD/.ci-logs/junit.xml" 2>&1 |
-            tee .ci-logs/driver.log
+          if [[ "$CI_RUNNER" == uml ]]; then
+            .ci-driver/bin/owd-uml "$PWD/.ci-logs"
+          else
+            .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
+              --junit-xml "$PWD/.ci-logs/junit.xml"
+          fi 2>&1 | tee .ci-logs/driver.log
       - name: Summarize kernel warnings
         if: always() && steps.vm.outcome != 'skipped'
         continue-on-error: true

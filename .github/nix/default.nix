@@ -1,6 +1,6 @@
 { owdSrc, ellSrc, system ? builtins.currentSystem, cc ? "gcc",
   libc ? "glibc", sanitizers ? false, series ? "7.3", suite ? "unit",
-  medium ? "softmac" }:
+  medium ? "softmac", runner ? "qemu" }:
 let
   nixpkgs = builtins.fetchTarball
     (builtins.fromJSON (builtins.readFile ./nixpkgs.json));
@@ -9,7 +9,14 @@ let
   packages = import ./packages.nix {
     inherit pkgs owdSrc ellSrc cc libc sanitizers;
   };
-  kernels = import ./kernels.nix { inherit pkgs series; };
+  uml = runner == "uml";
+  kernels = import ./kernels.nix { inherit pkgs series umlKernel; };
+  umlKernel = if !uml then null else import ./uml-kernel.nix {
+    inherit pkgs;
+    inherit (kernels) kernel;
+    vwifiSrc = vwifi.src;
+    configScript = builtins.path { path = "${owdSrc}/tools/test_runner_kernel_config"; };
+  };
   integration = suite == "integration";
   fullmac = medium == "fullmac";
   # The 6.6.97 backport of 32d0b58079ed broke channel switching.
@@ -55,7 +62,7 @@ let
     ] ++ lib.optional fullmac firmware;
     pathsToLink = [ "/bin" "/sbin" ];
   };
-  scope = lib.optionalString integration
+  scope = lib.optionalString (integration && !uml)
     "${pkgs.systemd}/bin/systemd-run --scope --quiet -p Delegate=yes";
   execute = pkgs.writeShellScript "owd-ci-test" ''
     set -euo pipefail
@@ -78,6 +85,9 @@ let
     exec ${scope} ${python}/bin/python3 ${./run-tests.py} ${suite} \
       ${packages.ell.tests} ${packages.owd.tests}
   '';
+  umlDriver = import ./uml.nix {
+    inherit pkgs umlKernel fullmac execute suiteTimeout;
+  };
   test = pkgs.testers.runNixOSTest {
     name = "owd-ell-${suite}"
       + lib.optionalString integration "-${medium}"
@@ -145,21 +155,26 @@ in
 assert builtins.elem cc [ "gcc" "clang" ];
 assert builtins.elem libc [ "glibc" "musl" ];
 assert builtins.elem suite [ "unit" "integration" ];
+assert builtins.elem runner [ "qemu" "uml" ];
+assert !uml || (integration && system == "x86_64-linux");
 assert builtins.elem medium [ "softmac" "fullmac" ];
 assert !fullmac || integration;
 assert !sanitizers || (cc == "clang" && libc == "glibc");
 {
   inherit (packages) ell owd;
-  inherit kernels test;
+  inherit kernels umlKernel;
+  test = if uml then pkgs.runCommand "owd-uml-${medium}" {} ''
+    ${umlDriver}/bin/owd-uml "$out"
+  '' else test;
   # Require cached kernels and toolchains before building the test packages.
   cachedInputs = let
     kernel = test.nodes.machine.boot.kernelPackages.kernel;
     toolchains = [ packages.ell.stdenv ]
       ++ lib.optionals integration [ peers.stdenv dhcp.stdenv ];
-  in assert kernel.outPath == kernels.kernel.outPath;
-    lib.unique (map toString ([
+  in assert uml || kernel.outPath == kernels.kernel.outPath;
+    lib.unique (map toString (lib.optionals (!uml) [
       kernel (kernel.modules or kernel.out) kernel.configfile
-    ] ++ lib.optional (fixChannelSwitch || fullmac) kernel.dev
+    ] ++ lib.optional (!uml && (fixChannelSwitch || fullmac)) kernel.dev
       ++ lib.concatMap (stdenv: [ stdenv.cc stdenv ]) toolchains));
-  driver = test.driver;
+  driver = if uml then umlDriver else test.driver;
 }
