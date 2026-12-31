@@ -35,6 +35,10 @@ class AuthCenter:
         while (True):
             try:
                 data, addr = self._socket.recvfrom(1000)
+                # shutdown() wakes recvfrom() with no sender. Reading
+                # again would spin until the stopping thread runs.
+                if not data and addr is None:
+                    break
                 data = data.decode('ascii')
                 resp = self._process_data(data)
             except OSError:
@@ -242,8 +246,8 @@ class AuthCenter:
             Stop the Authentication server and close the socket
         '''
         self._socket.shutdown(socket.SHUT_RDWR)
-        self._socket.close()
         self._rxhandle.join()
+        self._socket.close()
 
 if __name__ == '__main__':
     '''
