@@ -74,8 +74,11 @@ jobs:
       - name: Generate coverage matrix
         id: matrix
         run: |
-          matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" |
-            jq -c '.include |= map(select(.runner == "uml"))')
+          matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py")
+          # Limit pushes to the experiment branch to the UML matrix.
+          if [[ "$GITHUB_REF" == refs/heads/test-uml-integration ]]; then
+            matrix=$(jq -c '.include |= map(select(.runner == "uml"))' <<< "$matrix")
+          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -187,10 +190,14 @@ jobs:
             .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
               --junit-xml "$PWD/.ci-logs/junit.xml"
           fi 2>&1 | tee .ci-logs/driver.log
-      - name: Summarize kernel warnings
+      - name: Summarize VM run
         if: always() && steps.vm.outcome != 'skipped'
         continue-on-error: true
         run: |
+          if [[ -f .ci-logs/test-logs/wall-seconds ]]; then
+            seconds=$(cat .ci-logs/test-logs/wall-seconds)
+            echo "UML took ${seconds}s on the host, excluding the build." >> "$GITHUB_STEP_SUMMARY"
+          fi
           python3 "$CI_PROJECT/.github/scripts/kernel-warnings.py" >> "$GITHUB_STEP_SUMMARY"
       - name: Save build and test logs
         if: always()

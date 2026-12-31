@@ -1,6 +1,7 @@
 """Check command execution under the Nix driver's terminal setup."""
 from contextlib import redirect_stderr, redirect_stdout
 import fcntl
+from io import BytesIO, StringIO
 import os
 from pathlib import Path
 import pty
@@ -13,6 +14,7 @@ import tempfile
 import termios
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 
 RUNNER = Path(__file__).with_name('run-tests.py').resolve()
@@ -20,6 +22,27 @@ run = runpy.run_path(str(RUNNER))['run']
 
 
 class Execution(unittest.TestCase):
+    def test_process_log_chunks(self):
+        # Guest libraries are not installed on the lint runner.
+        tools = RUNNER.parents[2] / 'tools'
+        with patch.dict(sys.modules, {'dbus': Mock(), 'gi': Mock(),
+                                     'gi.repository': Mock(GLib=Mock(IO_HUP=8))}), \
+                patch.object(sys, 'argv', ['run-tests']), \
+                patch.object(sys, 'path', [str(tools)] + sys.path):
+            process = runpy.run_path(str(tools / 'utils.py'))['Process']
+
+        instance = process.__new__(process)
+        instance._output = StringIO()
+        instance.write_fds = [StringIO(), StringIO()]
+        instance.verbose = False
+        instance.process_io(BytesIO(b'fir'), 0)
+        self.assertEqual(instance.out, 'fir')
+        instance.process_io(BytesIO(b'st\nsecond\n\nlast'), 0)
+        self.assertEqual(instance.out, 'first\nsecond\n\nlast')
+        first, other = (f.getvalue() for f in instance.write_fds)
+        self.assertEqual(first, other)
+        self.assertRegex(first, r'^first\n([\d:. -]+: )second\n\1\n\1last$')
+
     def test_terminal_wrapper_in_background_process_group(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'console.log'
