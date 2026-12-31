@@ -66,7 +66,7 @@ pkgs.writeShellScriptBin "owd-uml" ''
   timeout -k 30 ${toString (suiteTimeout + 1800)} \
     ${pkgs.util-linux}/bin/taskset -c "$cpu" ${umlKernel}/linux \
     mem=4096M rootfstype=hostfs rootflags=${root} ro init=/init \
-    con=null con0=null,fd:1 ssl=null panic=1 printk.time=1 \
+    con=null con0=null,fd:1 ssl=null panic=1 printk.time=1 earlyprintk \
     time-travel=inf-cpu mac80211_hwsim.radios=0 rcupdate.rcu_expedited=1 \
     "CI_OUTPUT=$logs"
   echo "$SECONDS" > "$logs/wall-seconds"
