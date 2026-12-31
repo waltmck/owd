@@ -42,8 +42,9 @@ depend on concurrent execution on multiple CPUs.
 
 Each UML job runs up to four guests on separate host CPUs.  The eight
 workers are divided among the guests.  Each autotest directory runs in
-one guest, with larger suites assigned first based on the number of
-test definitions.  Each guest has its own time-travel clock.
+one guest.  The scheduler assigns larger suites first, estimating work
+from the number of modules and test definitions in each directory.
+Each guest has its own time-travel clock.
 
 
 Test results
