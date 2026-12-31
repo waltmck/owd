@@ -15,7 +15,7 @@ SECOND = 1000 * MS
 WAIT = re.compile(r'\[(\d+)\]\s+\S+\s+(\d+\.\d+): sched_stat_wait: '
                   r'comm=(.*?) pid=(\d+) delay=(\d+)')
 HEADERS = ('< Request: Trigger Scan (', '> Event: New Scan Results (',
-           '> Event: Frame (', '< Request: Frame (')
+           '> Event: Frame (', '< Request: Frame (', '> Event: Frame TX Status (')
 
 
 def distribution(label, values):
@@ -59,6 +59,7 @@ def packets(lines):
 def directed(lines):
     starts, ends = [], []
     rx, tx = defaultdict(list), defaultdict(list)
+    statuses = defaultdict(dict)
     active = False
     for head, stamp, body in packets(lines):
         if head.startswith(HEADERS[0]):
@@ -77,14 +78,27 @@ def directed(lines):
                 rx[wdev[1]].append(stamp)
             if head.startswith(HEADERS[3]) and 'Subtype: Probe Response' in body:
                 tx[wdev[1]].append(stamp)
+            if head.startswith(HEADERS[4]) and 'Subtype: Probe Response' in body:
+                cookie = re.search(r'Cookie: (\d+)', body)
+                if cookie:
+                    # Multicast can deliver multiple copies of one status.
+                    statuses[wdev[1]].setdefault(cookie[1], (stamp, 'ACK: true' in body))
 
-    scans = [dict(trigger=t, done=d, replies=[]) for t, d in zip(starts, ends)]
+    scans = [dict(trigger=t, done=d, replies=[], tx_status=[])
+             for t, d in zip(starts, ends)]
     # All four radios hear the probe. Only the two hidden APs reply.
     # Match in order per AP, including replies after scan completion.
     # If a packet is missing, pair only unambiguous intervals between
     # requests. Never shift every subsequent pair by one.
     for dev, replies in tx.items():
         requests = rx[dev]
+        # Only count a unique TX status between successive submissions
+        # on this device. Missing status is distinct from a negative ACK.
+        feedback = defaultdict(list)
+        for stamp, ack in statuses[dev].values():
+            index = bisect_right(replies, stamp) - 1
+            if index >= 0:
+                feedback[replies[index]].append((stamp, ack))
         if len(requests) == len(replies):
             pairs = zip(requests, replies)
         else:
@@ -97,6 +111,8 @@ def directed(lines):
             i = bisect_right(starts, request) - 1
             if i >= 0 and reply >= request:
                 scans[i]['replies'].append((dev, request, reply))
+                if len(feedback[reply]) == 1:
+                    scans[i]['tx_status'].append((dev, *feedback[reply][0]))
     return scans
 
 
@@ -145,7 +161,8 @@ def probes(root, medium):
                     delta = (start - row['wall']) % SECOND
                     if 0 <= delta <= row['end'] - row['start']:
                         trigger = row['start'] + delta
-                        scan.update(guest_mono_ns=trigger, seen=row['seen'])
+                        scan.update(guest_mono_ns=trigger, seen=row['seen'],
+                                    status=row['status'], timeout=row['timeout'])
                         metrics['iw start to trigger'].append(delta)
                         if end is not None:
                             metrics['Results to iw exit'].append(
@@ -153,6 +170,17 @@ def probes(root, medium):
                     else:
                         counts['clock mismatches'] += 1
                 print(json.dumps(scan), file=dest)
+                if medium == 'softmac':
+                    prefix = 'suite ' if folder == real else ''
+                    statuses = scan['tx_status']
+                    counts[prefix + 'unmatched TX statuses'] += (
+                        len(scan['replies']) - len(statuses))
+                    counts[prefix + 'both replies unacked'] += int(
+                        len(statuses) == 2 and not any(s[2] for s in statuses))
+                    for dev, stamp, ack in statuses:
+                        counts[prefix + 'unacked replies'] += int(not ack)
+                        if folder != real:
+                            metrics['Trigger to TX status'].append(stamp - start)
                 if folder == real:
                     for dev, rx, tx in scan['replies']:
                         metrics['Suite OWE AP response'].append(tx - rx)
@@ -232,6 +260,19 @@ def phase(name, logs, intervals):
                           stats, re.M))
     print(f'\n{name} elapsed {(end["mono"] - start["mono"])/SECOND:.2f} s, '
           f'{len(guest["cpus"])} vCPUs, {lost} trace events lost.')
+    used = [int(re.search(r'^bytes:\s*(\d+)', stats, re.M)[1])
+            for stats in guest['buffers'].values()]
+    peak = max(used) / (1024 * guest['buffer_kb'])
+    print(f'\nBusiest trace buffer used {peak:.1%} of {guest["buffer_kb"]} KiB. '
+          f'Filter: `{guest["filter"]}`.')
+    expected = int(os.environ['CI_HOSTAPD_NICE'])
+    path = logs / 'hostapd-priority.log'
+    priority = path.read_text().splitlines() if path.exists() else []
+    print(f'\n{len(priority)} hostapd launches, requested nice {guest["hostapd_nice"]}.')
+    correct = (bool(priority) and guest['hostapd_nice'] == expected and
+               all(p.endswith(f'new priority {expected}') for p in priority))
+    if not correct:
+        print('\nMissing or incorrect hostapd priority setting.')
     metrics = defaultdict(list)
     worst = {}
     with open_log(logs / 'wait.trace') as src:
@@ -240,8 +281,10 @@ def phase(name, logs, intervals):
             if not m:
                 continue
             cpu, at, comm, pid, delay = m.groups()
-            if comm not in ('hostapd', 'hwsim', 'iwd', 'iwmon', 'iw', 'python3.12'):
-                comm = 'other (≥5 ms only)'
+            if comm not in ('hostapd', 'hwsim', 'iwd', 'iw'):
+                if comm not in ('iwmon', 'python3.12'):
+                    comm = 'other'
+                comm += ' (≥1 ms only)'
             delay = int(delay)
             metrics[comm].append(delay)
             if comm not in worst or delay > worst[comm][0]:
@@ -277,11 +320,13 @@ def phase(name, logs, intervals):
             at = (start['mono'] + wall - start['wall']) / SECOND
             print(f'    ~{at:.6f}s vCPU {cpu}  {wait/MS:.3f} ms '
                   f'over {gap/MS:.3f} ms, {slices} dispatches')
-    return not lost and bool(metrics['hostapd']) and len(windows) == len(guest['cpus'])
+    return (correct and not lost and bool(metrics['hostapd'])
+            and len(windows) == len(guest['cpus']))
 
 
 def main(root, medium):
-    print(f'## {os.environ.get("CI_PROFILE", medium)}')
+    print(f'## {os.environ.get("CI_PROFILE", medium)} '
+          f'hostapd nice {os.environ["CI_HOSTAPD_NICE"]}')
     print('\nGuest waits are individual sched_stat_wait events. Runner waits '
           'are increases in cumulative QEMU thread run-queue time sampled '
           'every ~5 ms. A wait is charged when it ends and can span samples.')

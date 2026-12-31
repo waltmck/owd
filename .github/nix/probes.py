@@ -20,9 +20,14 @@ class Test(connection_test.Test):
 
         out = Path(Process.testargs.log)
         peers = {p.pid: [(Path(f'/proc/{p.pid}') / 'comm').read_text().strip(),
-                         sorted(os.sched_getaffinity(p.pid))]
+                         sorted(os.sched_getaffinity(p.pid)),
+                         os.getpriority(os.PRIO_PROCESS, p.pid)]
                  for p in Process.processes if p.poll() is None}
         (out / 'peers.json').write_text(json.dumps(peers))
+        ap = [(cpus, nice) for comm, cpus, nice in peers.values()
+              if comm == 'hostapd']
+        self.assertEqual(ap, [(sorted(os.sched_getaffinity(0)),
+                               int(os.environ['CI_HOSTAPD_NICE']))])
         failures = []
         with (out / 'scans.jsonl').open('w', buffering=1) as log:
             for index in range(512):

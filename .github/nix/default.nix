@@ -13,7 +13,7 @@ let
   integration = suite == "integration";
   measure = scheduling != "";
   cores = if !measure || scheduling == "free2" then 2
-    else if scheduling == "pin3-io" then 3 else 4;
+    else if builtins.elem scheduling [ "pin3-io" "double3-io" ] then 3 else 4;
   fullmac = medium == "fullmac";
   # The 6.6.97 backport of 32d0b58079ed broke channel switching.
   # Recheck this workaround when moving off the affected kernel pin.
@@ -60,6 +60,12 @@ let
   };
   scope = lib.optionalString integration
     "${pkgs.systemd}/bin/systemd-run --scope --quiet -p Delegate=yes";
+  # Keep the worker, hwsim and other peers at their inherited priorities.
+  hostapd = pkgs.writeShellScriptBin "hostapd" ''
+    set -eu
+    renice -n "$CI_HOSTAPD_NICE" -p "$$" >> "$CI_HOSTAPD_LOG"
+    exec ${peers}/bin/hostapd "$@"
+  '';
   compress = pkgs.writeShellScript "pack-latency-logs" ''
     set -eu
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.findutils pkgs.gzip ]}
@@ -78,6 +84,7 @@ let
     export CI_SUITE_TIMEOUT=${toString suiteTimeout}
     export CI_MEDIUM=${medium}
     ${lib.optionalString measure ''
+      export PATH=${hostapd}/bin:$PATH
       export CI_SCHEDULING=${lib.escapeShellArg scheduling}
       export CI_PROBES=${./probes.py}
     ''}
@@ -150,13 +157,18 @@ let
       import contextlib
       import runpy
       monitor = contextlib.nullcontext()
+      command = "${execute}"
       ${lib.optionalString measure ''
+        import os
+        nice = int(os.environ.get("CI_HOSTAPD_NICE", "0"))
+        assert nice in (0, -10)
+        command = f"CI_HOSTAPD_NICE={nice} {command}"
         monitor = runpy.run_path("${./vcpu.py}")["monitor"](
             machine, "${scheduling}", ${toString cores})
       ''}
       try:
           with monitor:
-              status, output = machine.execute("${execute}", timeout=${toString (suiteTimeout + 300)})
+              status, output = machine.execute(command, timeout=${toString (suiteTimeout + 300)})
           print(output)
       finally:
           machine.execute("mkdir -p /ci/logs")
@@ -172,7 +184,7 @@ assert builtins.elem libc [ "glibc" "musl" ];
 assert builtins.elem suite [ "unit" "integration" ];
 assert builtins.elem medium [ "softmac" "fullmac" ];
 assert !measure || (integration && builtins.elem scheduling [
-  "free2" "free4" "pin4" "pin3-io" "workers4"
+  "free2" "free4" "pin4" "pin3-io" "workers4" "double3-io" "double4"
 ]);
 assert !fullmac || integration;
 assert !sanitizers || (cc == "clang" && libc == "glibc");

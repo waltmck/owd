@@ -33,4 +33,6 @@ def summarize(logs):
 
 
 if __name__ == '__main__':
-    summarize(Path('.ci-logs'))
+    root = Path('.ci-logs')
+    for folder in sorted(root.glob('nice*')) or [root]:
+        summarize(folder)

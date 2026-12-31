@@ -43,10 +43,12 @@ def latency_matrix():
     rows = []
     for repeat in (1, 2):
         for medium in ('softmac', 'fullmac'):
-            for mode in ('free2', 'free4', 'pin4', 'pin3-io', 'workers4'):
+            for mode in ('free2', 'free4', 'pin4', 'pin3-io', 'workers4',
+                         'double3-io', 'double4'):
                 rows.append(dict(id=f'latency-{medium}-{mode}-{repeat}',
                                  arch='x86_64', cc='gcc', libc='glibc',
                                  sanitizers=False, series='6.12',
+                                 order='0 -10' if repeat == 1 else '-10 0',
                                  suite='integration', medium=medium, mode=mode))
     return {'include': rows}
 

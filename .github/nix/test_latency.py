@@ -44,10 +44,15 @@ class Latency(unittest.TestCase):
 
     def test_profiles(self):
         rows = matrix()['include']
-        self.assertEqual(len({r['id'] for r in rows}), 20)
+        self.assertEqual(len(rows), 28)
+        self.assertEqual(len({r['id'] for r in rows}), 28)
         for medium in ('softmac', 'fullmac'):
-            self.assertCountEqual([r['mode'] for r in rows if r['medium'] == medium],
-                                  ['free2', 'free4', 'pin4', 'pin3-io', 'workers4'] * 2)
+            for order in ('0 -10', '-10 0'):
+                self.assertCountEqual(
+                    [r['mode'] for r in rows
+                     if r['medium'] == medium and r['order'] == order],
+                    ['free2', 'free4', 'pin4', 'pin3-io', 'workers4',
+                     'double3-io', 'double4'])
 
     def test_late_replies(self):
         # Preserve the tail from job 163905410272. Multicast delivers
@@ -69,6 +74,25 @@ class Latency(unittest.TestCase):
                                  frame(1, '1.042', True) + results('1.065'))
         self.assertEqual(first['replies'][0][2], 1041000000)
         self.assertEqual(second['replies'][0][2], 1042000000)
+
+    def test_tx_status(self):
+        def status(when, cookie, ack):
+            return packet('> Event: Frame TX Status', when,
+                          '    Wireless Device: 1', '    Subtype: Probe Response',
+                          '    SSID: owe-hidden-same', f'    Cookie: {cookie}',
+                          '    ACK: true' if ack else '')
+
+        # Job 164283393217 submitted in time but got no ACK.
+        first, second, third = directed(
+            trigger('1.0') + frame(1, '1.028') + frame(1, '1.030', True) +
+            results('1.031') + status('1.032', 57, False) +
+            status('1.033', 57, False) + trigger('2.0') +
+            frame(1, '2.001') + frame(1, '2.002', True) + results('2.030') +
+            trigger('3.0') + frame(1, '3.001') + frame(1, '3.002', True) +
+            status('3.003', 59, True) + results('3.030'))
+        self.assertEqual(first['tx_status'], [('1', 1032000000, False)])
+        self.assertFalse(second['tx_status'])
+        self.assertEqual(third['tx_status'], [('1', 3003000000, True)])
 
     def test_missing_reply(self):
         first, second = directed(trigger('1.0') + frame(1, '1.001') +

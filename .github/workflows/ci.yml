@@ -79,11 +79,6 @@ jobs:
             args+=(--latency)
           fi
           matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" "${args[@]}")
-          # Repeat only the missing SoftMAC measurements on this push.
-          if [[ "$GITHUB_REF" == refs/heads/test-scheduling-latency &&
-                "${{ github.event.before }}" == 12cae4e0382476f518cc618f24c0cfc838b68a97 ]]; then
-            matrix=$(jq -c '.include |= map(select(.medium == "softmac"))' <<< "$matrix")
-          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -141,6 +136,7 @@ jobs:
       CI_SUITE: ${{ matrix.suite }}
       CI_MEDIUM: ${{ matrix.medium }}
       CI_SCHEDULING: ${{ matrix.mode }}
+      CI_NICE_ORDER: ${{ matrix.order }}
     steps:
       - name: Check out OWD
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,6 +191,17 @@ jobs:
         run: |
           if [[ -n "$CI_SCHEDULING" ]]; then
             lscpu | tee .ci-logs/lscpu.txt
+            # Use the same runner but a fresh VM for each priority.
+            status=0
+            for priority in $CI_NICE_ORDER; do
+              logs="$PWD/.ci-logs/nice$priority"
+              mkdir -p "$logs"
+              echo "Starting guest with hostapd nice $priority"
+              CI_HOSTAPD_NICE="$priority" .ci-driver/bin/nixos-test-driver \
+                -o "$logs" --junit-xml "$logs/junit.xml" 2>&1 |
+                tee "$logs/driver.log" || status=1
+            done
+            exit "$status"
           fi
           .ci-driver/bin/nixos-test-driver -o "$PWD/.ci-logs" \
             --junit-xml "$PWD/.ci-logs/junit.xml" 2>&1 |
@@ -202,8 +209,13 @@ jobs:
       - name: Measure scheduling and scan latency
         if: always() && matrix.mode && steps.vm.outcome != 'skipped'
         run: |
-          python3 "$CI_PROJECT/.github/scripts/latency.py" .ci-logs |
-            tee -a .ci-logs/latency.md "$GITHUB_STEP_SUMMARY"
+          status=0
+          for priority in $CI_NICE_ORDER; do
+            logs=".ci-logs/nice$priority"
+            CI_HOSTAPD_NICE="$priority" python3 "$CI_PROJECT/.github/scripts/latency.py" "$logs" |
+              tee -a "$logs/latency.md" "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit "$status"
       - name: Summarize kernel warnings
         if: always() && steps.vm.outcome != 'skipped'
         continue-on-error: true

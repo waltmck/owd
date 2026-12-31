@@ -32,12 +32,13 @@ def placement(mode, count):
     if sorted(vcpus) != list(range(count)):
         raise RuntimeError(f'Expected {count} vCPUs, got {tasks}')
 
+    separate_io = mode in ('pin3-io', 'double3-io')
     for index, tid in vcpus.items():
-        if mode == 'pin4':
+        if mode in ('pin4', 'double4'):
             os.sched_setaffinity(tid, {cpus[index]})
-        elif mode == 'pin3-io':
+        elif separate_io:
             os.sched_setaffinity(tid, {cpus[index + 1]})
-    if mode == 'pin3-io':
+    if separate_io:
         for tid, name in tasks:
             if tid not in vcpus.values():
                 os.sched_setaffinity(tid, {cpus[0]})

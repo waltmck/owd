@@ -24,14 +24,19 @@ def trace(logs):
     Path('/proc/sys/kernel/sched_schedstats').write_text('1\n')
     (root / 'tracing_on').write_text('0\n')
     (root / 'trace_clock').write_text('mono\n')
-    (root / 'buffer_size_kb').write_text('32768\n')
-    names = ['hostapd', 'iwd', 'hwsim', 'iwmon', 'iw', 'python3.12']
+    (root / 'buffer_size_kb').write_text('65536\n')
+    # Preserve full distributions on the scan path. Short Python and
+    # iwmon waits used over half the buffer on two-vCPU SoftMAC guests.
+    names = ['hostapd', 'iwd', 'hwsim', 'iw']
     filters = [f'comm == "{name}"' for name in names]
     # Include long waits by other tasks, including kernel workers.
-    (event / 'filter').write_text(' || '.join(filters + ['delay >= 5000000']))
+    (event / 'filter').write_text(' || '.join(filters + ['delay >= 1000000']))
     (event / 'enable').write_text('1\n')
     (root / 'trace').write_text('')
-    data = dict(before=snapshot(), cpus=sorted(os.sched_getaffinity(0)))
+    data = dict(before=snapshot(), cpus=sorted(os.sched_getaffinity(0)),
+                hostapd_nice=int(os.environ['CI_HOSTAPD_NICE']),
+                buffer_kb=int((root / 'buffer_size_kb').read_text()),
+                filter=(event / 'filter').read_text().strip())
     (root / 'tracing_on').write_text('1\n')
     try:
         yield
@@ -59,7 +64,7 @@ def main():
         def prepare_test(self, test):
             if mode:
                 cpus = sorted(os.sched_getaffinity(0))
-                if mode == 'workers4':
+                if mode in ('workers4', 'double3-io', 'double4'):
                     with counter.get_lock():
                         cpu = cpus[counter.value % len(cpus)]
                         counter.value += 1
@@ -81,6 +86,7 @@ def main():
     runner.Runner = lambda: GuestRunner(args)
     if mode:
         logs = Path(args.log).parent
+        os.environ['CI_HOSTAPD_LOG'] = str(logs / 'hostapd-priority.log')
         with trace(logs):
             runpy.run_path(str(tools / 'run-tests'), run_name='__main__')
     else:
