@@ -67,6 +67,17 @@ test-logs/logs/ for QEMU and test-logs/guest-<number>/logs/ for UML.
 	console.log	Integration test output
 	processes/	Process logs by module and a shared dmesg log
 
+In both QEMU and UML, each integration module sends iwmon output
+directly to zstd.  To read a monitor trace, run
+
+	$ zstd -dc path/to/iwmon.zst
+
+Packet timestamps are in UTC.  The harness sends test separators
+through the same pipe and checks the compressor's exit status.  The
+guest checks compressed traces for corruption and crash diagnostics.
+Use --compress-iwmon with --log to enable this in tools/run-tests.
+Explicitly requesting verbose iwmon output keeps the plain text log.
+
 For UML, claimed.json lists the modules claimed by each guest.
 The host checks test-logs/logs/results.json, the combined report,
 against the full list of modules in expected.json.
