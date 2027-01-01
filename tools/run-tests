@@ -823,7 +823,12 @@ def pre_test(ctx, test, module, methods):
 					'peer', 'name', 'eth1'], check=True)
 
 	if ctx.args.log:
-		ctx.start_service(['iwmon', '--nowiphy'])
+		args = ['iwmon', '--nowiphy']
+		compress = ctx.args.compress_iwmon and not Process.is_verbose(
+							'iwmon', log=False)
+		if compress:
+			args.extend(['--time-format', 'utc'])
+		ctx.start_service(args, compress_log=compress)
 	elif ctx.args.monitor:
 		ctx.start_service(['iwmon'], outfile=ctx.args.monitor)
 

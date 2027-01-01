@@ -70,6 +70,18 @@ def process_scope(name):
 			Process.cleanup_stack = previous
 			(group.parent / 'cgroup.procs').write_text('0')
 
+@contextmanager
+def compressed_log(path, uid, gid):
+	# The fixture scope stops the producer first. Closing our copy of
+	# the pipe then lets zstd finish the frame before the scope exits.
+	args = ['zstd', '-q', '-1', '--single-thread', '-o', path, '-']
+	with subprocess.Popen(args, stdin=subprocess.PIPE, text=True) as proc:
+		yield proc.stdin
+
+	if proc.returncode:
+		raise subprocess.CalledProcessError(proc.returncode, args)
+	os.chown(path, uid, gid)
+
 class Process(subprocess.Popen):
 	processes = set()
 	cleanup_stack = None
@@ -77,7 +89,8 @@ class Process(subprocess.Popen):
 	testargs = RunnerCoreArgParse().parse_args()
 
 	def __init__(self, args, namespace=None, outfile=None, env=None,
-			check=False, cleanup=None, service=False, logfile=None):
+			check=False, cleanup=None, service=False, logfile=None,
+			compress_log=False):
 		self.write_fds = []
 		self.io_watch = None
 		self.cleanup = cleanup
@@ -112,19 +125,29 @@ class Process(subprocess.Popen):
 
 		if self.testargs.log:
 			path = os.path.join(self.testargs.log, logfile)
-			self._append_outfile(path)
+			self._append_outfile(path, compress_log)
 
-		super().__init__(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-					env=env, cwd=os.getcwd())
+		# Let the monitor write directly to zstd. Keep watching stderr
+		# for errors and hangup so service supervision is unchanged.
+		if compress_log:
+			stdout, = self.write_fds
+			stderr = subprocess.PIPE
+		else:
+			stdout = subprocess.PIPE
+			stderr = subprocess.STDOUT
+
+		super().__init__(args, stdout=stdout, stderr=stderr, env=env,
+							cwd=os.getcwd())
+		self.pipe = self.stderr if compress_log else self.stdout
 		self.processes.add(self)
 		if self.cleanup_stack is not None:
 			self.cleanup_stack.callback(self.kill)
 
 		# Set as non-blocking so read() in the IO callback doesn't block forever
-		fl = fcntl.fcntl(self.stdout, fcntl.F_GETFL)
-		fcntl.fcntl(self.stdout, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+		fl = fcntl.fcntl(self.pipe, fcntl.F_GETFL)
+		fcntl.fcntl(self.pipe, fcntl.F_SETFL, fl | os.O_NONBLOCK)
 
-		self.io_watch = GLib.io_add_watch(self.stdout, GLib.IO_IN |
+		self.io_watch = GLib.io_add_watch(self.pipe, GLib.IO_IN |
 						GLib.IO_HUP | GLib.IO_ERR, self.process_io)
 
 		print("Starting process {}".format(self.args))
@@ -197,11 +220,15 @@ class Process(subprocess.Popen):
 		written = set()
 		for proc in cls.processes:
 			cls._write_io(proc, sep, stdout=False)
-			written.update(Path(f.name) for f in proc.write_fds)
+			written.update(Path(f.name) for f in proc.write_fds
+							if isinstance(f.name, str))
 
 		# Include logs from commands that have already exited.
 		if cls.testargs.log:
 			for path in Path(cls.testargs.log).rglob('*'):
+				# Only the compressor can write to a zstd frame.
+				if path.suffix == '.zst':
+					continue
 				if path.is_file() and path not in written:
 					with path.open('a') as f:
 						f.write(sep)
@@ -230,7 +257,7 @@ class Process(subprocess.Popen):
 
 		return False
 
-	def _append_outfile(self, file):
+	def _append_outfile(self, file, compress=False):
 		gid = int(os.environ.get('SUDO_GID', os.getgid()))
 		uid = int(os.environ.get('SUDO_UID', os.getuid()))
 		dir = os.path.dirname(file)
@@ -238,6 +265,12 @@ class Process(subprocess.Popen):
 		if not os.path.isdir(dir):
 			os.makedirs(dir, exist_ok=True)
 			os.chown(dir, uid, gid)
+
+		if compress:
+			stream = compressed_log(file + '.zst', uid, gid)
+			pipe = self.cleanup_stack.enter_context(stream)
+			self.write_fds.append(pipe)
+			return
 
 		try:
 			f = open(file, 'a')
@@ -327,7 +360,7 @@ class Process(subprocess.Popen):
 			GLib.source_remove(self.io_watch)
 			self.io_watch = None
 
-		self.stdout.close()
+		self.pipe.close()
 		if self.cleanup:
 			cleanup = self.cleanup
 			self.cleanup = None
