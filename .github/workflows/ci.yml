@@ -75,9 +75,9 @@ jobs:
         id: matrix
         run: |
           matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py")
-          # Limit pushes to the experiment branch to the UML matrix.
+          # Compare both integration runners on the experiment branch.
           if [[ "$GITHUB_REF" == refs/heads/test-uml-integration ]]; then
-            matrix=$(jq -c '.include |= map(select(.runner == "uml"))' <<< "$matrix")
+            matrix=$(jq -c '.include |= map(select(.suite == "integration"))' <<< "$matrix")
           fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 

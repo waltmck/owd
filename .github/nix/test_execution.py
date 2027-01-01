@@ -1,5 +1,5 @@
 """Check command execution under the Nix driver's terminal setup."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import fcntl
 from io import BytesIO, StringIO
 import os
@@ -22,15 +22,18 @@ run = runpy.run_path(str(RUNNER))['run']
 
 
 class Execution(unittest.TestCase):
-    def test_process_log_chunks(self):
+    def load_utils(self):
         # Guest libraries are not installed on the lint runner.
         tools = RUNNER.parents[2] / 'tools'
         with patch.dict(sys.modules, {'dbus': Mock(), 'gi': Mock(),
-                                     'gi.repository': Mock(GLib=Mock(IO_HUP=8))}), \
+                                     'gi.repository': Mock(GLib=Mock(
+                                         IO_IN=1, IO_HUP=8, IO_ERR=4))}), \
                 patch.object(sys, 'argv', ['run-tests']), \
                 patch.object(sys, 'path', [str(tools)] + sys.path):
-            process = runpy.run_path(str(tools / 'utils.py'))['Process']
+            return runpy.run_path(str(tools / 'utils.py'))
 
+    def test_process_log_chunks(self):
+        process = self.load_utils()['Process']
         instance = process.__new__(process)
         instance._output = StringIO()
         instance.write_fds = [StringIO(), StringIO()]
@@ -42,6 +45,43 @@ class Execution(unittest.TestCase):
         first, other = (f.getvalue() for f in instance.write_fds)
         self.assertEqual(first, other)
         self.assertRegex(first, r'^first\n([\d:. -]+: )second\n\1\n\1last$')
+
+    def test_monitor_pipe(self):
+        process = self.load_utils()['Process']
+        service_exit = Mock()
+        process.service_exit = service_exit
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            process.testargs.log = tmp
+            with ExitStack() as stack:
+                process.cleanup_stack = stack
+                script = ('import sys; print("x" * 1000000); '
+                          'print("diagnostic", file=sys.stderr)')
+                monitor = process([sys.executable, '-c', script], service=True,
+                                  logfile='iwmon', compress_log=True)
+                subprocess.Popen.wait(monitor, timeout=5)
+                process.write_separators('\n====== test ======\n')
+                self.assertFalse(monitor.process_io(monitor.pipe, 8))
+                self.assertEqual(monitor.out, 'diagnostic\n')
+                service_exit.assert_called_once_with('iwmon', 0)
+            process.write_separators('after shutdown')
+            data = subprocess.check_output(['zstd', '-qdc', Path(tmp) / 'iwmon.zst'])
+            self.assertIn(b'x' * 1000000, data)
+            self.assertIn(b'====== test ======', data)
+            self.assertIn(b'diagnostic', data)
+            self.assertNotIn(b'after shutdown', data)
+
+    def test_compressor_failure(self):
+        compressed_log = self.load_utils()['compressed_log']
+        with tempfile.TemporaryDirectory() as tmp:
+            compressor = Path(tmp) / 'zstd'
+            compressor.write_text(f'#!{sys.executable}\nimport sys\n'
+                                  'sys.stdin.read()\nsys.exit(42)\n')
+            compressor.chmod(0o755)
+            with patch.dict(os.environ, PATH=tmp), \
+                    self.assertRaises(subprocess.CalledProcessError) as caught:
+                with compressed_log('iwmon.zst', os.getuid(), os.getgid()) as stream:
+                    stream.write('monitor output')
+            self.assertEqual(caught.exception.returncode, 42)
 
     def test_terminal_wrapper_in_background_process_group(self):
         with tempfile.TemporaryDirectory() as tmp:

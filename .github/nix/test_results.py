@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -174,6 +175,22 @@ class Results(unittest.TestCase):
                 (directory / 'iwd').write_text('04:21:44.423555: ' + marker)
                 errors = self.integration(self.module())
                 self.assertTrue(any('IWD crash' in error for error in errors))
+
+    def test_monitor_diagnostics(self):
+        path = self.path / 'iwmon.zst'
+        for data, error in [(b'normal output', None),
+                            (b'AddressSanitizer: failure', 'Sanitizer diagnostic'),
+                            (b'Aborting (signal 6) [iwd]', 'IWD crash'),
+                            (b'++++++++ backtrace ++++++++', 'IWD crash')]:
+            with self.subTest(data=data):
+                path.write_bytes(subprocess.check_output(['zstd', '-qc'], input=data))
+                errors = self.integration(self.module())
+                if error:
+                    self.assertTrue(any(error in e for e in errors), errors)
+                else:
+                    self.assertEqual(errors, [])
+        path.write_bytes(path.read_bytes()[:-4])
+        self.assertIn('Failed to decompress iwmon logs', self.integration(self.module()))
 
     def test_uncaught_callback(self):
         self.assertTrue(self.integration(
