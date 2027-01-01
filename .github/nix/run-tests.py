@@ -93,8 +93,8 @@ def integration_workers(shard):
     index, count = map(int, shard.split('/'))
     if not 0 <= index < count <= 4:
         raise ValueError(f'Invalid UML shard: {shard}')
-    workers, extra = divmod(JOBS, count)
-    return workers + (index < extra)
+    # Each UML guest has one virtual CPU and its own time-travel clock.
+    return 1
 
 
 def allowed_skip(test, kernel):

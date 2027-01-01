@@ -23,8 +23,7 @@ class UML(unittest.TestCase):
         self.assertEqual(workers(None), 8)
         for count in range(1, 5):
             slots = [workers(f'{index}/{count}') for index in range(count)]
-            self.assertEqual(sum(slots), 8)
-            self.assertLessEqual(max(slots) - min(slots), 1)
+            self.assertEqual(slots, [1] * count)
 
     def test_competing_guests(self):
         modules = sorted(runner['integration_modules'](HERE.parents[1] / 'autotests'))
