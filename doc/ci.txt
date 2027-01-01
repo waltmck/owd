@@ -22,7 +22,7 @@ trees, passing --all to each test program.  Integration tests run OWD's
 autotests/test* suites using tools/run-tests.  SoftMAC uses
 mac80211_hwsim and FullMAC uses vwifi.
 Each module gets its own network namespace and virtual Ethernet pair.
-Up to eight unit test programs or integration modules run in parallel.
+QEMU runs up to eight unit test programs or integration modules in parallel.
 
 	Architecture	Build				Tests	Kernels
 	x86_64		GCC, glibc			Both	All
@@ -40,10 +40,10 @@ advances to the next timer when the guest is idle.  This keeps a busy
 host from consuming guest timeouts.  QEMU also exercises orderings that
 depend on concurrent execution on multiple CPUs.
 
-Each UML job runs up to four guests on separate host CPUs.  The eight
-workers are divided among the guests.  Whenever a worker is free, its
-guest claims the next available module by creating a directory on a
-shared hostfs mount.  This keeps a module's tests and fixtures together.
+Each UML job runs up to four guests on separate host CPUs, with one
+worker per guest.  When a worker is free, its guest claims the next
+available module by creating a directory on a shared hostfs mount.
+This keeps a module's tests and fixtures together.
 Each guest has its own time-travel clock.  The assignment of modules
 to guests can vary from run to run.
 
