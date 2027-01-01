@@ -33,6 +33,7 @@ jobs:
       owd_sha: ${{ steps.revisions.outputs.owd_sha }}
       ell_sha: ${{ steps.revisions.outputs.ell_sha }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      replay: ${{ steps.matrix.outputs.replay }}
     steps:
       - name: Check out OWD under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,6 +78,10 @@ jobs:
           args=()
           if [[ "$GITHUB_REF" == refs/heads/test-scheduling-latency ]]; then
             args+=(--latency)
+            # Reuse the completed pairs on the log export fix push.
+            if [[ "${{ github.event.before }}" == d37ddb210c57d8702182ee9e00575c6acb8b6dc4 ]]; then
+              echo "replay=53058305700" >> "$GITHUB_OUTPUT"
+            fi
           fi
           matrix=$(python3 "$CI_PROJECT/.github/scripts/ci-matrix.py" "${args[@]}")
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
@@ -113,8 +118,64 @@ jobs:
           '
           python3 -B -m unittest discover -s .github/nix -p 'test_*.py'
 
+  replay:
+    needs: resolve
+    if: needs.resolve.outputs.replay
+    name: ${{ matrix.id }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      CI_PROFILE: ${{ matrix.id }}
+      CI_MEDIUM: ${{ matrix.medium }}
+      CI_NICE_ORDER: ${{ matrix.order }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Retrieve original measurements
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ needs.resolve.outputs.replay }}
+        run: |
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "logs-$CI_PROFILE-attempt-1" --dir .ci-logs
+      - name: Measure scheduling and scan latency
+        run: |
+          # The shared staging directory made cp nest the second export.
+          # Keep the host samples paired with their original VM boot.
+          cat .ci-logs/lscpu.txt
+          status=0
+          for priority in $CI_NICE_ORDER; do
+            logs=".ci-logs/nice$priority"
+            test -f "$logs/test-logs/logs/guest.json"
+            if [[ -d "$logs/test-logs/logs/logs" ]]; then
+              mv "$logs/test-logs/logs" "$logs/previous"
+              mv "$logs/previous/logs" "$logs/test-logs/logs"
+            fi
+            CI_HOSTAPD_NICE="$priority" python3 .github/scripts/latency.py "$logs" |
+              tee "$logs/latency.md" || status=1
+            cat "$logs/latency.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$status"
+      - name: Save corrected measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: analysis-${{ matrix.id }}-attempt-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci-logs/nice*/latency.md
+            .ci-logs/nice*/scans.jsonl
+
   test:
     needs: resolve
+    if: ${{ !needs.resolve.outputs.replay }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
@@ -196,8 +257,11 @@ jobs:
             for priority in $CI_NICE_ORDER; do
               logs="$PWD/.ci-logs/nice$priority"
               mkdir -p "$logs"
+              # The driver keeps shared-xchg outside the VM state directory.
+              runtime=$(mktemp -d "$RUNNER_TEMP/owd.XXXXXXXX")
               echo "Starting guest with hostapd nice $priority"
-              CI_HOSTAPD_NICE="$priority" .ci-driver/bin/nixos-test-driver \
+              XDG_RUNTIME_DIR="$runtime" CI_HOSTAPD_NICE="$priority" \
+                .ci-driver/bin/nixos-test-driver \
                 -o "$logs" --junit-xml "$logs/junit.xml" 2>&1 |
                 tee "$logs/driver.log" || status=1
             done

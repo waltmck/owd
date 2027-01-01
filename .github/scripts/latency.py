@@ -273,6 +273,16 @@ def phase(name, logs, intervals):
                all(p.endswith(f'new priority {expected}') for p in priority))
     if not correct:
         print('\nMissing or incorrect hostapd priority setting.')
+    if not intervals or not (intervals[0][0] <= start['wall'] <
+                             end['wall'] <= intervals[-1][0]):
+        print('\nGuest timestamps outside runner sample window.')
+        correct = False
+    try:
+        report = json.loads((logs / 'results.json').read_text())
+        failed = [m['name'] for m in report['modules'] if m['status'] != 'pass']
+        print(f'\n{name} failed modules: {", ".join(failed) or "none"}.')
+    except (OSError, ValueError, KeyError, TypeError):
+        print(f'\n{name} module results unavailable.')
     metrics = defaultdict(list)
     worst = {}
     with open_log(logs / 'wait.trace') as src:
