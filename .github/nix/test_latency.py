@@ -1,5 +1,6 @@
 """Regression checks for the scheduling experiment and packet matching."""
 import gzip
+from itertools import pairwise, permutations
 from pathlib import Path
 import runpy
 import tempfile
@@ -44,15 +45,24 @@ class Latency(unittest.TestCase):
 
     def test_profiles(self):
         rows = matrix()['include']
-        self.assertEqual(len(rows), 28)
-        self.assertEqual(len({r['id'] for r in rows}), 28)
-        for medium in ('softmac', 'fullmac'):
-            for order in ('0 -10', '-10 0'):
+        self.assertEqual(len(rows), 40)
+        self.assertEqual(len({r['id'] for r in rows}), 40)
+        for medium, repeats in [('softmac', 12), ('fullmac', 8)]:
+            for group, modes in [
+                    ('pinned', ['pin3-io', 'double3-io', 'pin4', 'double4']),
+                    ('baseline', ['free2', 'free4', 'pin4', 'workers4'])]:
+                block = [r for r in rows if r['id'].startswith(
+                    f'latency-{medium}-{group}-')]
+                self.assertCountEqual([r['nice'] for r in block],
+                                      ['0', '-10'] * (repeats // 2))
+                orders = [r['modes'].split() for r in block]
+                for order in orders:
+                    self.assertCountEqual(order, modes)
+                for position in zip(*orders):
+                    self.assertCountEqual(position, modes * (repeats // 4))
                 self.assertCountEqual(
-                    [r['mode'] for r in rows
-                     if r['medium'] == medium and r['order'] == order],
-                    ['free2', 'free4', 'pin4', 'pin3-io', 'workers4',
-                     'double3-io', 'double4'])
+                    [pair for order in orders for pair in pairwise(order)],
+                    list(permutations(modes, 2)) * (repeats // 4))
 
     def test_late_replies(self):
         # Preserve the tail from job 163905410272. Multicast delivers

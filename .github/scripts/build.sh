@@ -8,7 +8,6 @@ nix_args=(
 	--argstr libc "$CI_LIBC" --arg sanitizers "$CI_SANITIZERS"
 	--argstr series "$CI_SERIES" --argstr suite "$CI_SUITE"
 	--argstr medium "$CI_MEDIUM"
-	--argstr scheduling "${CI_SCHEDULING:-}"
 )
 
 # Require cached kernels and toolchains before building the driver.
@@ -17,7 +16,14 @@ nix eval "${nix_args[@]}" cachedInputs --json \
 	tee .ci-logs/cached-inputs.json |
 	jq -er '.[]' | nix copy --from https://cache.nixos.org --stdin
 
-nix build "${nix_args[@]}" driver --out-link .ci-driver -L 2>&1 |
-	tee .ci-logs/build.log
-driver=$(readlink -f .ci-driver)
-nix path-info --recursive --json "$driver" > .ci-logs/closure.json
+# All placements on this runner share the same kernel and toolchains.
+read -r -a modes <<< "${CI_MODES:-}"
+for mode in "${modes[@]:-}"; do
+	logs=".ci-logs${mode:+/$mode}"
+	link=".ci-driver${mode:+-$mode}"
+	mkdir -p "$logs"
+	nix build "${nix_args[@]}" --argstr scheduling "$mode" driver \
+		--out-link "$link" -L 2>&1 | tee "$logs/build.log"
+	driver=$(readlink -f "$link")
+	nix path-info --recursive --json "$driver" > "$logs/closure.json"
+done

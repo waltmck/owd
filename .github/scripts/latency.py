@@ -335,12 +335,16 @@ def phase(name, logs, intervals):
 
 
 def main(root, medium):
-    print(f'## {os.environ.get("CI_PROFILE", medium)} '
+    mode = os.environ['CI_SCHEDULING']
+    print(f'## {os.environ.get("CI_PROFILE", medium)} {mode} '
           f'hostapd nice {os.environ["CI_HOSTAPD_NICE"]}')
     print('\nGuest waits are individual sched_stat_wait events. Runner waits '
           'are increases in cumulative QEMU thread run-queue time sampled '
           'every ~5 ms. A wait is charged when it ends and can span samples.')
     logs = root / 'test-logs/logs'
+    recorded = json.loads((root / 'host.json').read_text())['mode']
+    if mode != recorded:
+        raise SystemExit(f'Expected {mode}, found {recorded}')
     intervals = list(host_waits(root))
     ok = True
     for name, path in [('Suite', logs), ('Scans', logs / 'probes')]:

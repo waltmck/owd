@@ -34,5 +34,5 @@ def summarize(logs):
 
 if __name__ == '__main__':
     root = Path('.ci-logs')
-    for folder in sorted(root.glob('nice*')) or [root]:
+    for folder in sorted(p.parent for p in root.glob('*/driver.log')) or [root]:
         summarize(folder)

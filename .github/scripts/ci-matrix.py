@@ -40,16 +40,25 @@ def matrix():
 
 
 def latency_matrix():
+    # Compare placements within a runner. Both sets include pin4 to
+    # connect the comparisons without seven consecutive VM boots.
+    groups = {
+        'pinned': ('pin3-io', 'double3-io', 'pin4', 'double4'),
+        'baseline': ('free2', 'free4', 'pin4', 'workers4'),
+    }
     rows = []
-    for repeat in (1, 2):
-        for medium in ('softmac', 'fullmac'):
-            for mode in ('free2', 'free4', 'pin4', 'pin3-io', 'workers4',
-                         'double3-io', 'double4'):
-                rows.append(dict(id=f'latency-{medium}-{mode}-{repeat}',
+    for medium, repeats in [('softmac', 12), ('fullmac', 8)]:
+        for i in range(repeats):
+            for group, modes in groups.items():
+                # Each four-row cycle balances positions and preceding
+                # modes. Swap priorities between cycles.
+                order = [modes[(i + j) % 4] for j in (0, 1, 3, 2)]
+                nice = -10 if (i + i // 4) % 2 else 0
+                rows.append(dict(id=f'latency-{medium}-{group}-{i+1:02d}',
                                  arch='x86_64', cc='gcc', libc='glibc',
                                  sanitizers=False, series='6.12',
-                                 order='0 -10' if repeat == 1 else '-10 0',
-                                 suite='integration', medium=medium, mode=mode))
+                                 modes=' '.join(order), nice=str(nice),
+                                 suite='integration', medium=medium))
     return {'include': rows}
 
 
